@@ -10,6 +10,7 @@ import { format } from "date-fns"
 import { ja } from "date-fns/locale"
 import { Wallet, ArrowUpCircle, ArrowDownCircle, Loader2, Trophy } from "lucide-react"
 import dynamic from "next/dynamic"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import OtterAnimation, { type OtterMood } from "@/components/otter-animation"
@@ -20,11 +21,13 @@ import { useAchievements } from "@/hooks/useAchievements"
 import { useTransactions } from "@/hooks/useTransactions"
 import { cn } from "@/lib/utils"
 import { getFinancialMood, type FinancialMood } from "@/lib/otter-mood"
+import { getRecordMessage } from "@/lib/record-message"
 import { TIER_CONFIG } from "@/lib/tier"
 import { filterByPeriod, summarize, shiftPeriod, periodRange, type PeriodView } from "@/lib/transaction-period"
 import type { TransactionParams } from "@/lib/api"
 import type { NewlyUnlockedAchievement } from "@/types/achievement"
 import type { Transaction } from "@/types/transaction"
+import RecordSheet from "./_components/record-sheet"
 import TransactionForm from "./_components/transaction-form"
 import TransactionList from "./_components/transaction-list"
 
@@ -69,6 +72,7 @@ export default function DashboardPage() {
     summary: periodSummary,
     isLoading: isDataLoading,
     monthlySummary,
+    isMonthlySummaryStale,
     addTransaction,
     updateTransaction,
     deleteTransaction,
@@ -143,10 +147,23 @@ export default function DashboardPage() {
     async (params: TransactionParams) => {
       const newlyUnlocked = await addTransaction(params)
       if (newlyUnlocked === null) return false
-      celebrateUnlocked(newlyUnlocked)
+      if (newlyUnlocked.length > 0) {
+        // 実績を解除したときはモーダルとトーストが出るので、記録の一言は重ねない
+        celebrateUnlocked(newlyUnlocked)
+      } else {
+        // 直前の変更がまだ集計に入っていないときは、合計を出さない（続けて記録したときに少なく見えるため）
+        const summaryBefore = isMonthlySummaryStale ? [] : monthlySummary
+        const { title, description } = getRecordMessage(params, summaryBefore, new Date())
+        toast.success(title, {
+          description,
+          duration: 3500,
+          icon: <Image src="/otter/mood/happy.png" alt="" width={40} height={40} />,
+          classNames: { icon: "size-10! mr-2!" },
+        })
+      }
       return true
     },
-    [addTransaction, celebrateUnlocked]
+    [addTransaction, celebrateUnlocked, monthlySummary, isMonthlySummaryStale]
   )
 
   const handleUpdate = useCallback(
@@ -308,7 +325,8 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        {/* lg 未満ではこのカードが履歴の下に回り込んで遠くなるので、代わりに RecordSheet を使う */}
+        <Card className="hidden lg:flex">
           <CardHeader>
             <CardTitle>新規取引</CardTitle>
           </CardHeader>
@@ -366,6 +384,8 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <RecordSheet onSubmit={handleSubmit} />
     </div>
   )
 }

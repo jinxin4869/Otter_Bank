@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 import DashboardPage from "@/app/dashboard/page"
 import { api } from "@/lib/api"
@@ -125,6 +125,105 @@ describe("DashboardPage 実績解除後の再取得", () => {
     const { container } = render(<DashboardPage />)
     await waitFor(() => expect(list).toHaveBeenCalled())
     expect(container.querySelector("[data-growth-stage]")).toBeNull()
+  })
+})
+
+describe("DashboardPage 記録シート", () => {
+  const { toast } = jest.requireMock("sonner") as { toast: { success: jest.Mock } }
+
+  beforeEach(() => {
+    create.mockReset()
+    list.mockReset()
+    list.mockResolvedValue({ transactions: [] })
+    toast.success.mockClear()
+    jest.spyOn(console, "error").mockImplementation(() => {})
+  })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  const recordInSheet = async () => {
+    render(<DashboardPage />)
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    await act(async () => {}) // 月ごとの集計の反映を待つ
+    await fillAndSubmit()
+  }
+
+  const fillAndSubmit = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "記録する" }))
+    const sheet = within(await screen.findByRole("dialog"))
+    expect(sheet.getByLabelText("金額（円）")).toHaveFocus()
+    fireEvent.change(sheet.getByLabelText("金額（円）"), { target: { value: "1280" } })
+    fireEvent.click(sheet.getByRole("radio", { name: "食費" }))
+    fireEvent.click(sheet.getByRole("button", { name: "記録する" }))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+  }
+
+  it("金額とカテゴリーを選んで記録すると、シートを閉じて一言を出す", async () => {
+    create.mockResolvedValue({ transaction: apiTransaction, newly_unlocked_achievements: [] })
+    await recordInSheet()
+
+    expect(create).toHaveBeenCalledWith(
+      "test-token",
+      expect.objectContaining({ amount: 1280, transaction_type: "expense", category: "food" })
+    )
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(toast.success).toHaveBeenCalledWith("食費 1,280円、記録したよ", expect.anything())
+  })
+
+  it("実績が解除されたときは、解除の知らせだけを出す", async () => {
+    create.mockResolvedValue({ transaction: apiTransaction, newly_unlocked_achievements: [unlocked] })
+    await recordInSheet()
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect(toast.success).toHaveBeenCalledWith("実績解除: はじめての貯金", expect.anything())
+  })
+
+  it("続けて記録したときは、直前の分が入っていない古い合計を出さない", async () => {
+    const now = new Date()
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+    monthlySummary.mockReset()
+    monthlySummary.mockResolvedValueOnce([{ month, income: 0, expense: 1000 }])
+    monthlySummary.mockReturnValue(new Promise(() => {})) // 記録後の取り直しがまだ終わらない
+    create.mockResolvedValue({ transaction: apiTransaction, newly_unlocked_achievements: [] })
+
+    await recordInSheet()
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect(toast.success.mock.calls[0][1].description).toBe("今月の支出は 2,280円")
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await fillAndSubmit()
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
+    expect(toast.success.mock.calls[1][1].description).toBeUndefined()
+    monthlySummary.mockReset()
+  })
+
+  it("カテゴリーを選ばずに記録しようとしても、送信しない", async () => {
+    render(<DashboardPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "記録する" }))
+    const sheet = within(await screen.findByRole("dialog"))
+    fireEvent.change(sheet.getByLabelText("金額（円）"), { target: { value: "1280" } })
+    fireEvent.click(sheet.getByRole("button", { name: "記録する" }))
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it("送信中は Esc を押しても閉じない", async () => {
+    let finish: (v: unknown) => void = () => {}
+    create.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    await recordInSheet()
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+
+    finish({ transaction: apiTransaction, newly_unlocked_achievements: [] })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("記録に失敗したら、シートを閉じずに入力を残す", async () => {
+    create.mockRejectedValue(new Error("サーバーエラー"))
+    await recordInSheet()
+
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "記録する" })).toBeEnabled())
+    expect(screen.getByLabelText("金額（円）")).toHaveValue("1280")
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })
 

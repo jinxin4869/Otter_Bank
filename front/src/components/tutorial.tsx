@@ -47,7 +47,7 @@ export function Tutorial() {
     },
     {
       title: "収支を記録しよう",
-      description: "日々の収入と支出を記録することで、お金の流れを把握できます。右側のフォームから簡単に追加できます。",
+      description: "日々の収入と支出を記録することで、お金の流れを把握できます。金額とカテゴリーを選ぶだけで追加できます。",
       icon: <PlusCircle className="h-6 w-6 text-primary" />,
     },
     {
