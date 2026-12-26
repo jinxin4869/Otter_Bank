@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event"
 import RecordSheet from "@/app/dashboard/_components/record-sheet"
 
 // page.test.tsx と違い、Radix の Popover とカレンダーを差し替えない。
-// Dialog と Popover の内部パッケージ（react-dismissable-layer）の版がずれると、互いの重なりを知らず、
-// 日付を押したつもりがダイアログの外側を押した扱いになって閉じる。userEvent は pointer-events を見るので検出できる
+// Dialog と Popover の内部パッケージ（react-dismissable-layer など）の版がずれると、互いの重なりを知らず、
+// ブラウザでは日付を押すとダイアログごと閉じる。jsdom では、カレンダーが開いたままにならずにこのテストが落ちる
 describe("RecordSheet の日付選択", () => {
   it("カレンダーで日付を選んでもシートは閉じず、入力が残る", async () => {
     const user = userEvent.setup()
