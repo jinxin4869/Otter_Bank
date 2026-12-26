@@ -128,26 +128,69 @@ RSpec.describe AchievementService do
     end
   end
 
-  describe '予算の判定' do
-    before do
-      create(:transaction, user: user, transaction_type: :expense, amount: 3000, date: Date.current)
-      create(:transaction, user: user, transaction_type: :income, amount: 99_999, date: Date.current)
-      create(:transaction, user: user, transaction_type: :expense, amount: 9000, date: Date.current.prev_month)
+  describe '#update_finished_budget_achievements' do
+    before { travel_to Time.zone.local(2026, 10, 10, 12) }
+
+    def month_result(month, budget:, expense:)
+      create(:budget, user: user, year: 2026, month: month, amount: budget)
+      create(:transaction, user: user, transaction_type: :expense, amount: expense, date: Date.new(2026, month, 15))
     end
 
-    it '#within_current_month_budget? は今月の支出だけで判定する' do
-      expect(service.within_current_month_budget?(3000)).to be true
-      expect(service.within_current_month_budget?(2999)).to be false
+    def results
+      service.update_finished_budget_achievements
+      [state('budget_keeper_month').first(2), state('budget_master_3months').first(2)]
     end
 
-    it '#calculate_consecutive_budget_months は予算内の月を今月から遡って数える' do
-      this_month = [Date.current.year, Date.current.month]
-      prev = Date.current.prev_month
-      prev_month = [prev.year, prev.month]
+    it '途中の今月は、予算内でも数えない' do
+      create(:budget, user: user, year: 2026, month: 10, amount: 5000)
+      create(:transaction, user: user, transaction_type: :expense, amount: 100, date: Date.new(2026, 10, 1))
+      expect(results).to eq([[0, false], [0, false]])
+    end
 
-      expect(service.calculate_consecutive_budget_months(this_month => 5000, prev_month => 10_000)).to eq(2)
-      expect(service.calculate_consecutive_budget_months(this_month => 5000, prev_month => 8000)).to eq(1)
-      expect(service.calculate_consecutive_budget_months(this_month => 1000)).to eq(0)
+    it '先月が予算ちょうどなら節約家を解除し、予算マスターは 1 か月と数える' do
+      month_result(9, budget: 5000, expense: 5000)
+      expect(results).to eq([[1, true], [1, false]])
+    end
+
+    it '予算を超えた月は数えず、連続もそこで途切れる' do
+      month_result(7, budget: 5000, expense: 100)
+      month_result(8, budget: 5000, expense: 5001)
+      month_result(9, budget: 5000, expense: 100)
+      expect(results).to eq([[1, true], [1, false]])
+    end
+
+    it '3 か月続いたら予算マスターを解除する（年をまたいでもよい）' do
+      travel_to Time.zone.local(2027, 2, 1, 9)
+      month_result(11, budget: 5000, expense: 100)
+      month_result(12, budget: 5000, expense: 100)
+      create(:budget, user: user, year: 2027, month: 1, amount: 5000)
+      create(:transaction, user: user, transaction_type: :expense, amount: 100, date: Date.new(2027, 1, 31))
+      expect(results.last).to eq([3, true])
+    end
+
+    it '3 か月続いたあと、しばらく予算を決めていなくても解除する' do
+      [5, 6, 7].each { |m| month_result(m, budget: 5000, expense: 100) }
+      expect(results.last).to eq([3, true])
+    end
+
+    it '予算を決めなかった月をはさむと連続が途切れ、進捗は 0 に戻る' do
+      month_result(7, budget: 5000, expense: 100)
+      month_result(8, budget: 5000, expense: 100)
+      service.update_finished_budget_achievements
+      expect(results.last).to eq([0, false]) # 9 月は予算が無い
+    end
+
+    it '先の月の予算と、他のユーザーの取引は数えない' do
+      create(:budget, user: user, year: 2026, month: 11, amount: 5000)
+      create(:transaction, user: user, transaction_type: :expense, amount: 100, date: Date.new(2026, 11, 1))
+      create(:budget, user: user, year: 2026, month: 9, amount: 5000)
+      create(:transaction, user: create(:user), transaction_type: :expense, amount: 100, date: Date.new(2026, 9, 1))
+      expect(results).to eq([[0, false], [0, false]])
+    end
+
+    it '予算を決めただけで記録が無い月は数えない' do
+      create(:budget, user: user, year: 2026, month: 9, amount: 5000)
+      expect(results).to eq([[0, false], [0, false]])
     end
   end
 end

@@ -2,6 +2,8 @@ import { apiRequest, publicApiRequest } from '@/lib/api-client'
 import type { ApiMonthlySummary, ApiTransaction } from '@/types/transaction'
 import type { ApiPost, ApiComment, ApiPostsResponse } from '@/types/post'
 import type { AchievementResponse, ApiNewlyUnlockedAchievement } from '@/types/achievement'
+import type { ApiBudget, ApiCurrentBudget } from '@/types/budget'
+import type { ApiSavingsGoal } from '@/types/savings-goal'
 
 // ========== 型定義 ==========
 
@@ -27,6 +29,15 @@ export type TransactionParams = {
   description: string
   date: string
 }
+
+export type SavingsGoalParams = {
+  title: string
+  target_amount: number
+  current_amount: number
+  deadline: string // "yyyy-MM-dd"
+}
+
+type SavedSavingsGoal = { savings_goal: ApiSavingsGoal; newly_unlocked_achievements: ApiNewlyUnlockedAchievement[] }
 
 /** 掲示板一覧の検索・絞り込み・並び替え（サーバー側で全投稿に対して行う） */
 export type PostListFilters = {
@@ -210,6 +221,45 @@ export const api = {
     /** 取引を削除する */
     delete: (token: string, id: string) =>
       apiRequest<void>(`/transactions/${id}`, { method: 'DELETE', token }),
+  },
+
+  /** 予算 */
+  budgets: {
+    /** 今月の予算と支出を取得する。先月までの結果で解除された実績も返る */
+    current: (token: string) => apiRequest<ApiCurrentBudget>('/budgets/current', { token }),
+
+    /** その月の予算を設定する（1 か月に 1 つ） */
+    create: (token: string, params: { year: number; month: number; amount: number }) =>
+      apiRequest<{ budget: ApiBudget; newly_unlocked_achievements?: ApiNewlyUnlockedAchievement[] }>('/budgets', {
+        method: 'POST',
+        token,
+        body: { budget: params },
+      }),
+
+    /** 予算額を変更する */
+    update: (token: string, id: string, amount: number) =>
+      apiRequest<{ budget: ApiBudget; newly_unlocked_achievements?: ApiNewlyUnlockedAchievement[] }>(`/budgets/${id}`, {
+        method: 'PATCH',
+        token,
+        body: { budget: { amount } },
+      }),
+  },
+
+  /** 貯金目標 */
+  savingsGoals: {
+    list: (token: string) => apiRequest<ApiSavingsGoal[]>('/savings_goals', { token }),
+
+    create: (token: string, params: SavingsGoalParams) =>
+      apiRequest<SavedSavingsGoal>('/savings_goals', { method: 'POST', token, body: { savings_goal: params } }),
+
+    update: (token: string, id: string, params: Partial<SavingsGoalParams>) =>
+      apiRequest<SavedSavingsGoal>(`/savings_goals/${id}`, { method: 'PATCH', token, body: { savings_goal: params } }),
+
+    /** 積み立てる。今の金額にサーバー側で足すので、画面の金額が古くても前の分は消えない */
+    deposit: (token: string, id: string, amount: number) =>
+      apiRequest<SavedSavingsGoal>(`/savings_goals/${id}/deposit`, { method: 'POST', token, body: { amount } }),
+
+    delete: (token: string, id: string) => apiRequest<void>(`/savings_goals/${id}`, { method: 'DELETE', token }),
   },
 
   /** 実績 */

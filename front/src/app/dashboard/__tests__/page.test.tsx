@@ -32,6 +32,8 @@ jest.mock("@/hooks/useAchievements", () => ({
 jest.mock("@/lib/api", () => ({
   api: {
     transactions: { list: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn(), monthlySummary: jest.fn() },
+    budgets: { current: jest.fn(), create: jest.fn(), update: jest.fn() },
+    savingsGoals: { list: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
   },
 }))
 jest.mock("@/components/tutorial", () => ({ Tutorial: () => null }))
@@ -67,6 +69,14 @@ const create = api.transactions.create as jest.Mock
 const list = api.transactions.list as jest.Mock
 const update = api.transactions.update as jest.Mock
 const monthlySummary = api.transactions.monthlySummary as jest.Mock
+const currentBudget = api.budgets.current as jest.Mock
+
+const noBudget = { budget: null, total_expense: "0.0", previous_amount: null, newly_unlocked_achievements: [] }
+
+beforeEach(() => {
+  currentBudget.mockReset().mockResolvedValue(noBudget)
+  ;(api.savingsGoals.list as jest.Mock).mockReset().mockResolvedValue([])
+})
 
 const apiTransaction = {
   id: 1, amount: 500, description: "", transaction_type: "expense", category: "food",
@@ -399,13 +409,94 @@ describe("DashboardPage 期間ごとの取得", () => {
       summary: { total_income: "250000.0", total_expense: "12345.0", balance: "237655.0" },
     })
     render(<DashboardPage />)
-    expect(await screen.findByText("250,000 円")).toBeInTheDocument()
-    expect(screen.getByText("12,345 円")).toBeInTheDocument()
+    expect(await screen.findByText("+250,000円")).toBeInTheDocument()
+    expect(screen.getByText("−12,345円")).toBeInTheDocument()
   })
 
   it("件数上限で一部しか受け取れなかったときは、そのことを表示する", async () => {
     list.mockResolvedValue({ transactions: [], has_more: true })
     render(<DashboardPage />)
     expect(await screen.findByRole("status")).toHaveTextContent("一部だけを表示しています")
+  })
+})
+
+describe("DashboardPage 今月の予算", () => {
+  const today = new Date()
+  const budget = { id: 3, year: today.getFullYear(), month: today.getMonth() + 1, amount: "150000.0" }
+
+  beforeEach(() => {
+    refetch.mockReset()
+    list.mockReset()
+    list.mockResolvedValue({ transactions: [] })
+    monthlySummary.mockReset()
+    monthlySummary.mockResolvedValue([])
+    summary = null
+  })
+
+  it("残りは、表示中の期間ではなく今月の支出から計算する", async () => {
+    currentBudget.mockResolvedValue({ ...noBudget, budget, total_expense: "100000.0" })
+    render(<DashboardPage />)
+    expect(await screen.findByText("50,000円")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "前へ" }))
+    expect(screen.getByText("50,000円")).toBeInTheDocument()
+  })
+
+  it("取引を削除したら、残りを取り直す", async () => {
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`
+    list.mockResolvedValue({ transactions: [{ ...apiTransaction, date: day }] })
+    ;(api.transactions.delete as jest.Mock).mockResolvedValue(undefined)
+    currentBudget.mockResolvedValueOnce({ ...noBudget, budget, total_expense: "100000.0" })
+    currentBudget.mockResolvedValue({ ...noBudget, budget, total_expense: "99500.0" })
+    render(<DashboardPage />)
+    expect(await screen.findByText("50,000円")).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("button", { name: /を削除$/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "削除する" }))
+    expect(await screen.findByText("50,500円")).toBeInTheDocument()
+  })
+
+  it("取り直しに失敗したら、金額が古いかもしれないことを伝える", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    currentBudget.mockResolvedValueOnce({ ...noBudget, budget, total_expense: "100000.0" })
+    currentBudget.mockRejectedValue(new Error("サーバーエラー"))
+    create.mockReset().mockResolvedValue({ transaction: apiTransaction, newly_unlocked_achievements: [] })
+    await submitTransaction()
+    expect(await screen.findByText(/残りの金額が古いかもしれません/)).toBeInTheDocument()
+    jest.restoreAllMocks()
+  })
+
+  it("同じ実績の解除が 2 回届いても、1 回だけ知らせる", async () => {
+    const { toast } = jest.requireMock("sonner") as { toast: { success: jest.Mock } }
+    toast.success.mockClear()
+    currentBudget.mockResolvedValue({ ...noBudget, newly_unlocked_achievements: [unlocked] })
+    create.mockReset().mockResolvedValue({ transaction: apiTransaction, newly_unlocked_achievements: [unlocked] })
+    await submitTransaction()
+    await waitFor(() => expect(currentBudget).toHaveBeenCalledTimes(2))
+    expect(toast.success.mock.calls.filter(([title]) => title === "実績解除: はじめての貯金")).toHaveLength(1)
+  })
+
+  it("開いたときに先月の結果で実績が解除されたら知らせる", async () => {
+    currentBudget.mockResolvedValue({ ...noBudget, newly_unlocked_achievements: [unlocked] })
+    render(<DashboardPage />)
+    await waitFor(() => expect(refetch).toHaveBeenCalledWith({ silent: true }))
+  })
+
+  it("予算が無ければ前の月の金額を初期値にして、設定すると残りを出す", async () => {
+    currentBudget.mockResolvedValue({ ...noBudget, previous_amount: "80000.0" })
+    ;(api.budgets.create as jest.Mock).mockResolvedValue({ budget: { ...budget, amount: "80000.0" }, newly_unlocked_achievements: [] })
+    render(<DashboardPage />)
+    expect(await screen.findByLabelText("今月の予算（円）")).toHaveValue("80000")
+    fireEvent.click(screen.getByRole("button", { name: "この予算で始める" }))
+
+    expect(await screen.findByText("今月あと")).toBeInTheDocument()
+    expect(api.budgets.create).toHaveBeenCalledWith("test-token", { year: budget.year, month: budget.month, amount: 80000 })
+  })
+
+  it("予算を読み込めなかったら、もう一度読み込める", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    currentBudget.mockRejectedValueOnce(new Error("サーバーエラー"))
+    render(<DashboardPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "もう一度読み込む" }))
+    expect(await screen.findByLabelText("今月の予算（円）")).toBeInTheDocument()
+    jest.restoreAllMocks()
   })
 })

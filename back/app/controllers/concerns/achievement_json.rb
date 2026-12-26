@@ -26,8 +26,20 @@ module AchievementJson
     }
   end
 
-  # 取引の登録・更新で新たに解除された実績（解除モーダルの表示に必要な項目だけ）
+  # 新たに解除された実績（解除モーダルの表示に必要な項目だけ）
   def newly_unlocked_achievement_json(achievement)
     achievement_json(achievement).slice(:id, :title, :description, :tier, :category, :reward, :image_url)
+  end
+
+  # ブロックの中で新たに解除された実績を、レスポンス用の配列で返す
+  def with_achievement_tracking
+    previously_unlocked_ids = current_api_v1_user.achievements.where(unlocked: true).pluck(:id)
+    yield
+    current_api_v1_user.achievements
+                       .where(unlocked: true)
+                       .where.not(id: previously_unlocked_ids)
+                       .map { |a| newly_unlocked_achievement_json(a) }
+  rescue StandardError
+    []
   end
 end

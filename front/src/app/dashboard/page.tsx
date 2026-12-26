@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -8,26 +8,29 @@ import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { format } from "date-fns"
 import { ja } from "date-fns/locale"
-import { Wallet, ArrowUpCircle, ArrowDownCircle, Loader2, Trophy } from "lucide-react"
+import { Loader2, Trophy } from "lucide-react"
 import dynamic from "next/dynamic"
-import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import OtterAnimation, { type OtterMood } from "@/components/otter-animation"
 import { Tutorial } from "@/components/tutorial"
 import { AchievementUnlockModal } from "@/components/achievement-unlock-modal"
 import { useAuth } from "@/hooks/useAuth"
 import { useAchievements } from "@/hooks/useAchievements"
+import { useBudget } from "@/hooks/useBudget"
+import { useSavingsGoals } from "@/hooks/useSavingsGoals"
 import { useTransactions } from "@/hooks/useTransactions"
-import { cn } from "@/lib/utils"
 import { getFinancialMood, type FinancialMood } from "@/lib/otter-mood"
+import { showOtterToast } from "@/lib/otter-toast"
 import { getRecordMessage } from "@/lib/record-message"
 import { TIER_CONFIG } from "@/lib/tier"
 import { filterByPeriod, summarize, shiftPeriod, periodRange, type PeriodView } from "@/lib/transaction-period"
 import type { TransactionParams } from "@/lib/api"
 import type { NewlyUnlockedAchievement } from "@/types/achievement"
 import type { Transaction } from "@/types/transaction"
+import BudgetHero from "./_components/budget-hero"
+import PeriodSummary from "./_components/period-summary"
 import RecordSheet from "./_components/record-sheet"
+import SavingsGoalsCard from "./_components/savings-goals-card"
 import TransactionForm from "./_components/transaction-form"
 import TransactionList from "./_components/transaction-list"
 
@@ -79,6 +82,29 @@ export default function DashboardPage() {
   } = useTransactions(token, isAuthenticated, range)
 
   const currentAchievement = achievementQueue[0] ?? null
+  const celebratedIdsRef = useRef(new Set<number>())
+
+  // 登録・更新で新たに解除された実績を知らせる
+  const celebrateUnlocked = useCallback(
+    (unlocked: NewlyUnlockedAchievement[]) => {
+      // 取得が並行すると同じ解除が 2 回届くことがあるので、知らせ済みのものは除く
+      const newlyUnlocked = unlocked.filter((ach) => !celebratedIdsRef.current.has(ach.id))
+      if (newlyUnlocked.length === 0) return
+      newlyUnlocked.forEach((ach) => celebratedIdsRef.current.add(ach.id))
+      newlyUnlocked.forEach((ach) => {
+        toast.success(`実績解除: ${ach.title}`, { description: ach.description })
+      })
+      setAchievementQueue((prev) => [...prev, ...newlyUnlocked])
+      setCelebratingSignal((n) => n + 1)
+      // 解除で成長ステージが変わる可能性があるため、表示を変えずに再取得する
+      void refetchAchievements({ silent: true })
+    },
+    [refetchAchievements]
+  )
+
+  const budget = useBudget(token, isAuthenticated, celebrateUnlocked)
+  const { reload: reloadBudget } = budget
+  const savingsGoals = useSavingsGoals(token, isAuthenticated, celebrateUnlocked)
 
   // 前回サインインから7日以上経過していれば sleeping とみなす
   const isSleeping = useMemo(() => {
@@ -110,15 +136,11 @@ export default function DashboardPage() {
     }
   }, [authIsLoading, isAuthenticated, hasLoggedOut, router])
 
-  // 今月の収支でカワウソの気分を決める（判定は lib/otter-mood.ts）。表示中の期間に関係なく今月で見るため、月ごとの集計を使う
-  const otterMood = useMemo<FinancialMood>(() => {
-    const thisMonth = monthlySummary.find((m) => m.month === format(new Date(), "yyyy-MM"))
-    return thisMonth ? getFinancialMood(thisMonth.income, thisMonth.expense) : "neutral"
-  }, [monthlySummary])
-
-  // 表示 mood の優先順位: excited（実績解除直後） > sleeping（長期未ログイン） > 財務状況
-  const displayMood: OtterMood =
-    celebratingSignal > 0 ? "excited" : isSleeping ? "sleeping" : otterMood
+  // 予算が無いときのカワウソの気分は、今月の収支で決める。表示中の期間に関係なく今月で見るため、月ごとの集計を使う
+  const thisMonth = monthlySummary.find((m) => m.month === format(new Date(), "yyyy-MM"))
+  const financialMood: FinancialMood = thisMonth ? getFinancialMood(thisMonth.income, thisMonth.expense) : "neutral"
+  // 気分の優先順位: excited（実績解除直後） > sleeping（長期未ログイン） > 予算の状況（無ければ今月の収支）
+  const specialMood = celebratingSignal > 0 ? "excited" : isSleeping ? "sleeping" : null
 
   // 実績解除の高揚状態は一定時間で解除し、通常の mood に戻す
   // カウンター方式にすることで連続解除時も毎回タイマーが再起動される
@@ -128,42 +150,22 @@ export default function DashboardPage() {
     return () => clearTimeout(timer)
   }, [celebratingSignal])
 
-  // 登録・更新で新たに解除された実績を知らせる
-  const celebrateUnlocked = useCallback(
-    (newlyUnlocked: NewlyUnlockedAchievement[]) => {
-      if (newlyUnlocked.length === 0) return
-      newlyUnlocked.forEach((ach) => {
-        toast.success(`実績解除: ${ach.title}`, { description: ach.description })
-      })
-      setAchievementQueue((prev) => [...prev, ...newlyUnlocked])
-      setCelebratingSignal((n) => n + 1)
-      // 解除で成長ステージが変わる可能性があるため、表示を変えずに再取得する
-      void refetchAchievements({ silent: true })
-    },
-    [refetchAchievements]
-  )
-
   const handleSubmit = useCallback(
     async (params: TransactionParams) => {
       const newlyUnlocked = await addTransaction(params)
       if (newlyUnlocked === null) return false
+      reloadBudget()
       if (newlyUnlocked.length > 0) {
         // 実績を解除したときはモーダルとトーストが出るので、記録の一言は重ねない
         celebrateUnlocked(newlyUnlocked)
       } else {
         // 直前の変更がまだ集計に入っていないときは、合計を出さない（続けて記録したときに少なく見えるため）
         const summaryBefore = isMonthlySummaryStale ? [] : monthlySummary
-        const { title, description } = getRecordMessage(params, summaryBefore, new Date())
-        toast.success(title, {
-          description,
-          duration: 3500,
-          icon: <Image src="/otter/mood/happy.png" alt="" width={40} height={40} />,
-          classNames: { icon: "size-10! mr-2!" },
-        })
+        showOtterToast(getRecordMessage(params, summaryBefore, new Date()))
       }
       return true
     },
-    [addTransaction, celebrateUnlocked, monthlySummary, isMonthlySummaryStale]
+    [addTransaction, celebrateUnlocked, monthlySummary, isMonthlySummaryStale, reloadBudget]
   )
 
   const handleUpdate = useCallback(
@@ -171,6 +173,7 @@ export default function DashboardPage() {
       if (!editingTransaction) return false
       const newlyUnlocked = await updateTransaction(editingTransaction.id, params)
       if (newlyUnlocked === null) return false
+      reloadBudget()
       // 日付を変えて表示中の期間から外れると一覧から消えるので、消えた理由を伝える
       const movedOut = filterByPeriod([{ ...editingTransaction, date: params.date }], currentView, currentDate).length === 0
       toast.success("取引を更新しました", movedOut ? { description: "表示中の期間の外に移動しました" } : undefined)
@@ -178,16 +181,17 @@ export default function DashboardPage() {
       celebrateUnlocked(newlyUnlocked)
       return true
     },
-    [editingTransaction, updateTransaction, celebrateUnlocked, currentView, currentDate]
+    [editingTransaction, updateTransaction, celebrateUnlocked, currentView, currentDate, reloadBudget]
   )
 
   // 削除で貯金額（収入 − 支出）が変わり、実績の進捗や解除も変わるので、実績を取り直す
   const handleDelete = useCallback(
     async (id: string) => {
       await deleteTransaction(id)
+      reloadBudget()
       void refetchAchievements({ silent: true })
     },
-    [deleteTransaction, refetchAchievements]
+    [deleteTransaction, refetchAchievements, reloadBudget]
   )
 
   const filteredTransactions = useMemo(
@@ -234,11 +238,19 @@ export default function DashboardPage() {
       </Dialog>
       <Tutorial />
 
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <h1 className="text-3xl font-bold">
-          {userName ? `${userName}の家計簿` : "家計簿"}
-        </h1>
+      <h1 className="text-3xl font-bold">{userName ? `${userName}の家計簿` : "家計簿"}</h1>
 
+      <BudgetHero
+        current={budget.current}
+        hasError={budget.hasError}
+        specialMood={specialMood}
+        fallbackMood={financialMood}
+        growthStage={achievementSummary?.growthStage.stage}
+        onSave={budget.saveBudget}
+        onRetry={budget.reload}
+      />
+
+      <div className="space-y-3">
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setCurrentDate(shiftPeriod(currentDate, currentView, "prev"))}>
             前へ
@@ -261,58 +273,18 @@ export default function DashboardPage() {
             </SelectContent>
           </Select>
         </div>
+        <PeriodSummary income={totalIncome} expense={totalExpense} balance={balance} />
       </div>
 
-      {/* md 以上: カワウソを左に置き、右に収入・支出・収支を横長で縦に積む（高さを揃えて余白を出さない）。
-          row-span-3 は右側が常に 3 枚ある前提なので、カードを条件付きで出し分けるときは配置も見直す */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <Card className="md:row-span-3">
-          <CardHeader className="pb-2">
-            <CardTitle>カワウソの様子</CardTitle>
-            <CardDescription>財政状況に応じて変化</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <OtterAnimation mood={displayMood} growthStage={achievementSummary?.growthStage.stage} />
-          </CardContent>
-        </Card>
-
-        <Card className="md:col-span-3 justify-center bg-income-bg border-income-border">
-          <CardHeader className="pb-2">
-            <CardDescription>総収入</CardDescription>
-            <CardTitle className="text-2xl text-income flex items-center">
-              <ArrowUpCircle className="mr-2 h-5 w-5" />
-              {totalIncome.toLocaleString()} 円
-            </CardTitle>
-          </CardHeader>
-        </Card>
-
-        <Card className="md:col-span-3 justify-center bg-expense-bg border-expense-border">
-          <CardHeader className="pb-2">
-            <CardDescription>総支出</CardDescription>
-            <CardTitle className="text-2xl text-expense flex items-center">
-              <ArrowDownCircle className="mr-2 h-5 w-5" />
-              {totalExpense.toLocaleString()} 円
-            </CardTitle>
-          </CardHeader>
-        </Card>
-
-        <Card
-          className={cn(
-            "md:col-span-3 justify-center bg-linear-to-br",
-            balance >= 0
-              ? "from-income-bg to-income-bg/50 border-income-border"
-              : "from-expense-bg to-expense-bg/50 border-expense-border",
-          )}
-        >
-          <CardHeader className="pb-2">
-            <CardDescription>収支バランス</CardDescription>
-            <CardTitle className={cn("text-2xl flex items-center", balance >= 0 ? "text-income" : "text-expense")}>
-              <Wallet className="mr-2 h-5 w-5" />
-              {balance.toLocaleString()} 円
-            </CardTitle>
-          </CardHeader>
-        </Card>
-      </div>
+      <SavingsGoalsCard
+        goals={savingsGoals.goals}
+        hasError={savingsGoals.hasError}
+        onRetry={savingsGoals.reload}
+        onCreate={savingsGoals.createGoal}
+        onUpdate={savingsGoals.updateGoal}
+        onDeposit={savingsGoals.depositToGoal}
+        onDelete={savingsGoals.deleteGoal}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2">

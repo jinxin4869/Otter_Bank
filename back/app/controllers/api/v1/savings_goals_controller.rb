@@ -3,7 +3,9 @@
 module Api
   module V1
     class SavingsGoalsController < ApplicationController
-      before_action :set_savings_goal, only: %i[update destroy]
+      include AchievementJson
+
+      before_action :set_savings_goal, only: %i[update deposit destroy]
 
       EMERGENCY_FUND_THRESHOLD = 100_000
 
@@ -15,8 +17,8 @@ module Api
       def create
         @savings_goal = current_api_v1_user.savings_goals.new(savings_goal_params)
         if @savings_goal.save
-          trigger_emergency_fund_achievement(@savings_goal)
-          render json: @savings_goal, status: :created
+          newly_unlocked = with_achievement_tracking { trigger_emergency_fund_achievement(@savings_goal) }
+          render json: { savings_goal: @savings_goal, newly_unlocked_achievements: newly_unlocked }, status: :created
         else
           render json: { errors: @savings_goal.errors.full_messages }, status: :unprocessable_content
         end
@@ -25,8 +27,29 @@ module Api
       def update
         was_achieved = goal_achieved?(@savings_goal)
         if @savings_goal.update(savings_goal_params)
-          trigger_goal_first_achieved(@savings_goal, was_achieved)
-          render json: @savings_goal
+          newly_unlocked = with_achievement_tracking { trigger_goal_first_achieved(@savings_goal, was_achieved) }
+          render json: { savings_goal: @savings_goal, newly_unlocked_achievements: newly_unlocked }
+        else
+          render json: { errors: @savings_goal.errors.full_messages }, status: :unprocessable_content
+        end
+      end
+
+      # 積み立て。画面の金額は古いことがある（別の端末で積み立てた場合など）ので、上書きせず行ロックの中で足す
+      def deposit
+        amount = params.expect(:amount).to_s
+        unless amount.match?(/\A[1-9]\d{0,8}\z/)
+          return render json: { errors: ['積み立てる金額は1円以上の整数で入力してください'] }, status: :unprocessable_content
+        end
+
+        was_achieved = nil
+        saved = @savings_goal.with_lock do
+          was_achieved = goal_achieved?(@savings_goal)
+          @savings_goal.update(current_amount: (@savings_goal.current_amount || 0) + amount.to_i)
+        end
+
+        if saved
+          newly_unlocked = with_achievement_tracking { trigger_goal_first_achieved(@savings_goal, was_achieved) }
+          render json: { savings_goal: @savings_goal, newly_unlocked_achievements: newly_unlocked }
         else
           render json: { errors: @savings_goal.errors.full_messages }, status: :unprocessable_content
         end

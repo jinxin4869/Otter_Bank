@@ -220,6 +220,9 @@ UI トークンとは別に管理し、イラスト制作時のみ使う。コ�
 |---|---|---|
 | `OtterAnimation` | `components/otter-animation.tsx` | 気分に応じたカワウソ表示 |
 | `AchievementUnlockModal` | `components/achievement-unlock-modal.tsx` | 実績解除の演出 |
+| `BudgetHero` | `app/dashboard/_components/budget-hero.tsx` | ダッシュボードの先頭。「今月あと○円」とカワウソ。予算が無ければ設定欄を出す。常に今月を表示する |
+| `SavingsGoalsCard` | `app/dashboard/_components/savings-goals-card.tsx` | 貯金目標の一覧・追加・編集・積み立て |
+| `YenField` | `app/dashboard/_components/yen-field.tsx` | 金額の入力欄（数字キーボード・エラー表示）。値は `lib/yen.ts` の `parseYen` で読む |
 | `RecordSheet` | `app/dashboard/_components/record-sheet.tsx` | `lg` 未満の「記録する」ボタンと、下から出る入力欄。`lg` 以上では「新規取引」カードを使う |
 | `ExpensePieChart` / `MonthlyTrend` | `components/` | recharts。ページ側で `next/dynamic({ ssr: false })` |
 | `Tutorial` | `components/tutorial.tsx` | 初回ガイド |
@@ -258,9 +261,9 @@ UI トークンとは別に管理し、イラスト制作時のみ使う。コ�
 
 | mood | 画像 | 表示する状況 | 吹き出しの背景 |
 |---|---|---|---|
-| `happy` | `otter/mood/happy.png` | 収支がプラス・予算内 | `bg-category-4/15`（オリーブ） |
-| `neutral` | `otter/mood/neutral.png` | 通常 | `bg-muted` |
-| `sad` | `otter/mood/sad.png` | 予算超過・支出過多（責めない表情） | `bg-category-6/15`（プラム。警告色にしない） |
+| `happy` | `otter/mood/happy.png` | 予算を使うペースが月の経過より遅い（予算が無ければ、収入の 20% 超が残っている） | `bg-category-4/15`（オリーブ） |
+| `neutral` | `otter/mood/neutral.png` | 予算を使うペースが月の経過より速い（予算が無ければ、それ以外） | `bg-muted` |
+| `sad` | `otter/mood/sad.png` | 予算を超えた（予算が無ければ、今月が赤字）。責めない表情 | `bg-category-6/15`（プラム。警告色にしない） |
 | `excited` | `otter/mood/excited.png` | 実績解除・目標達成 | `bg-category-2/20`（マスタード） |
 | `sleeping` | `otter/mood/sleeping.png` | 長期間ログインがなかった | `bg-secondary` |
 

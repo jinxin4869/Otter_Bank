@@ -276,21 +276,28 @@ class AchievementService
     apply_progress(@user.achievements.where(category: :streak, unlocked: false), days)
   end
 
-  # 支出管理実績を更新
-  def update_expense_achievements(budget_status)
-    expense_achievements = @user.achievements.where(category: :expense, unlocked: false)
+  # 予算を初めて設定したときの実績を更新する
+  def update_budget_first_set_achievement
+    @user.achievements.find_by(original_achievement_id: 'budget_first_set', unlocked: false)&.update_progress(1)
+  end
 
-    expense_achievements.each do |achievement|
-      case achievement.original_achievement_id
-      when 'budget_first_set'
-        achievement.update_progress(1) if budget_status[:budget_set]
-      when 'budget_keeper_month'
-        achievement.update_progress(1) if budget_status[:within_budget]
-      when 'budget_master_3months'
-        # 中間進捗（1・2ヶ月）も反映させるため条件なしで更新する
-        achievement.update_progress(budget_status[:consecutive_months])
-      end
-    end
+  # 予算内に収めた実績（節約家・予算マスター）を、終わった月だけで判定する。
+  # 途中の今月を数えると、予算を決めて最初の支出を記録しただけで解除されてしまう。
+  # 月が変わったことを知らせる処理は無いので、取引の変更時とダッシュボードを開いたとき（GET /budgets/current）に呼ぶ
+  def update_finished_budget_achievements
+    locked = @user.achievements
+                  .where(original_achievement_id: %w[budget_keeper_month budget_master_3months], unlocked: false)
+                  .index_by(&:original_achievement_id)
+    return if locked.empty?
+
+    runs = budget_kept_runs
+    apply_progress([locked['budget_keeper_month']].compact, runs.values.max || 0)
+    # 進捗には先月まで続いている月数を出す。しばらく開いていない間に 3 か月続いていたときも解除する
+    target = locked['budget_master_3months']&.progress_target
+    return unless target
+
+    longest = runs.values.max || 0
+    apply_progress([locked['budget_master_3months']], longest >= target ? longest : runs.fetch(last_month, 0))
   end
 
   # 特別実績を更新
@@ -308,31 +315,6 @@ class AchievementService
       investment_achievement = special_achievements.find_by(original_achievement_id: 'investment_debut')
       investment_achievement&.update_progress(1)
     end
-  end
-
-  # 今月の支出が予算内かどうか確認する
-  def within_current_month_budget?(monthly_limit)
-    today = Date.current
-    @user.transactions.expense_in_month(today).sum(:amount) <= monthly_limit
-  end
-
-  # 月初から遡って連続で予算内に収まっている月数を計算する
-  def calculate_consecutive_budget_months(budgets_by_month)
-    months = 0
-    check_date = Date.current.beginning_of_month
-
-    3.times do
-      key = [check_date.year, check_date.month]
-      monthly_limit = budgets_by_month[key]
-      break unless monthly_limit
-
-      break if @user.transactions.expense_in_month(check_date).sum(:amount) > monthly_limit
-
-      months += 1
-      check_date = check_date.prev_month.beginning_of_month
-    end
-
-    months
   end
 
   # コミュニティ投稿実績を更新（初投稿）
@@ -355,6 +337,28 @@ class AchievementService
   end
 
   private
+
+  def last_month
+    Date.current.beginning_of_month.prev_month
+  end
+
+  # 予算内に収めた月（月初の日付）ごとに、その月まで何か月続けて収めたかを返す。
+  # 記録が 1 件も無い月は、家計簿をつけていないだけなので収めたことにしない
+  def budget_kept_runs
+    budgets = @user.budgets.index_by { |b| Date.new(b.year, b.month) }.select { |month, _| month <= last_month }
+    return {} if budgets.empty?
+
+    transactions = @user.transactions.where(date: budgets.keys.min..last_month.end_of_month)
+    recorded = transactions.distinct.pluck(:date).to_set(&:beginning_of_month)
+    expenses = transactions.expense.group(:date).sum(:amount)
+                           .each_with_object(Hash.new(0)) { |(date, sum), h| h[date.beginning_of_month] += sum }
+
+    budgets.keys.sort.each_with_object({}) do |month, runs|
+      next unless recorded.include?(month) && expenses[month] <= budgets[month].amount
+
+      runs[month] = runs.fetch(month.prev_month, 0) + 1
+    end
+  end
 
   # 未解除の実績に現在の値を反映する。目標に届いたものは解除し、届いていないものは進捗を記録する
   def apply_progress(achievements, value)
