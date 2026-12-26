@@ -214,6 +214,16 @@ describe("DashboardPage 取引の編集", () => {
     expect(screen.getByRole("button", { name: `${month}月${day}日の食費を削除` })).toBeInTheDocument()
   })
 
+  it("取引を削除したら、実績を silent で取り直す", async () => {
+    ;(api.transactions.delete as jest.Mock).mockResolvedValue(undefined)
+    render(<DashboardPage />)
+    fireEvent.click(await screen.findByRole("button", { name: /を削除$/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "削除する" }))
+
+    await waitFor(() => expect(refetch).toHaveBeenCalledWith({ silent: true }))
+    expect(api.transactions.delete).toHaveBeenCalledWith("test-token", "7")
+  })
+
   it("表示中の期間の外へ日付を移したら、そのことをトーストで伝える", async () => {
     update.mockImplementation(async (_t: string, _id: string, params: { date: string }) => ({
       transaction: { ...existing, date: params.date },
