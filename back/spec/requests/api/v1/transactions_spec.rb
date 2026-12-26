@@ -212,28 +212,22 @@ RSpec.describe 'Api::V1::Transactions', type: :request do
         expect(achievement.reload.unlocked).to be false
       end
 
-      context '予算実績' do
-        let!(:budget) do
-          create(:budget, user: user, year: Date.current.year, month: Date.current.month, amount: 50_000)
-        end
+      it '支出を記録しても、途中の今月の予算では budget_keeper_month を解除しない' do
+        create(:budget, user: user, amount: 50_000)
+        post '/api/v1/transactions',
+             params: { transaction: { amount: 100, transaction_type: 'expense', category: 'food',
+                                      date: Date.current } },
+             headers: headers
+        expect(user.achievements.find_by(original_achievement_id: 'budget_keeper_month').unlocked).to be false
+      end
 
-        it '支出が予算内のとき budget_keeper_month が解除される' do
-          achievement = user.achievements.find_by(original_achievement_id: 'budget_keeper_month')
-          post '/api/v1/transactions',
-               params: { transaction: { amount: 10_000, transaction_type: 'expense', category: '食費',
-                                        description: '食費', date: Date.current } },
-               headers: headers
-          expect(achievement.reload.unlocked).to be true
-        end
-
-        it '支出が予算を超えたとき budget_keeper_month は解除されない' do
-          achievement = user.achievements.find_by(original_achievement_id: 'budget_keeper_month')
-          post '/api/v1/transactions',
-               params: { transaction: { amount: 60_000, transaction_type: 'expense', category: '食費',
-                                        description: '食費', date: Date.current } },
-               headers: headers
-          expect(achievement.reload.unlocked).to be false
-        end
+      it '先月の支出を記録して予算内なら budget_keeper_month を解除し、レスポンスで知らせる' do
+        last_month = Date.current.prev_month
+        create(:budget, user: user, year: last_month.year, month: last_month.month, amount: 50_000)
+        post '/api/v1/transactions',
+             params: { transaction: { amount: 100, transaction_type: 'expense', category: 'food', date: last_month } },
+             headers: headers
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['節約家'])
       end
     end
   end

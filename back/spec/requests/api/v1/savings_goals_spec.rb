@@ -45,6 +45,8 @@ RSpec.describe 'Api::V1::SavingsGoals', type: :request do
         achievement = user.achievements.find_by(original_achievement_id: 'emergency_fund_created')
         post '/api/v1/savings_goals', params: valid_params, headers: headers
         expect(achievement.reload.unlocked).to be true
+        expect(response.parsed_body['savings_goal']['title']).to eq('旅行積立')
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['安心の備え'])
       end
 
       it 'target_amount が 99,999 のとき emergency_fund_created は解除されない' do
@@ -76,6 +78,7 @@ RSpec.describe 'Api::V1::SavingsGoals', type: :request do
               params: { savings_goal: { current_amount: 50_000 } },
               headers: headers
         expect(achievement.reload.unlocked).to be true
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['目標達成者'])
       end
 
       it 'すでに達成済みの目標を更新しても goal_first_achieved は再解除されない（べき等）' do
@@ -96,6 +99,7 @@ RSpec.describe 'Api::V1::SavingsGoals', type: :request do
               params: { savings_goal: { current_amount: 10_000 } },
               headers: headers
         expect(achievement.reload.unlocked).to be false
+        expect(response.parsed_body['newly_unlocked_achievements']).to eq([])
       end
     end
 
@@ -109,6 +113,55 @@ RSpec.describe 'Api::V1::SavingsGoals', type: :request do
 
     it '未認証では更新できない' do
       patch "/api/v1/savings_goals/#{savings_goal.id}", params: { savings_goal: { title: '書き換え' } }
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
+  describe 'POST /api/v1/savings_goals/:id/deposit' do
+    let!(:savings_goal) { create(:savings_goal, user: user, target_amount: 50_000, current_amount: 40_000) }
+    let(:path) { "/api/v1/savings_goals/#{savings_goal.id}/deposit" }
+
+    it '今の金額に足す（続けて積み立てても前の分が消えない）' do
+      post path, params: { amount: 1000 }, headers: headers
+      post path, params: { amount: 2000 }, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body['savings_goal']['current_amount'].to_f).to eq(43_000.0)
+      expect(response.parsed_body['newly_unlocked_achievements']).to eq([])
+    end
+
+    it '現在額が未設定でも足せる' do
+      savings_goal.update!(current_amount: nil)
+      post path, params: { amount: 500 }, headers: headers
+      expect(savings_goal.reload.current_amount).to eq(500)
+    end
+
+    it '目標に届いたら goal_first_achieved を解除して知らせる' do
+      post path, params: { amount: 10_000 }, headers: headers
+      expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['目標達成者'])
+    end
+
+    it '目標の金額を超える積み立ては 422 で、金額を変えない' do
+      post path, params: { amount: 10_001 }, headers: headers
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(savings_goal.reload.current_amount).to eq(40_000)
+    end
+
+    it '1 円以上の整数でなければ 422 を返す' do
+      ['0', '-100', '1.5', 'abc', '9999999999'].each do |amount|
+        post path, params: { amount: amount }, headers: headers
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+      expect(savings_goal.reload.current_amount).to eq(40_000)
+    end
+
+    it '他ユーザーの貯金目標には積み立てられない' do
+      other_goal = create(:savings_goal, user: create(:user))
+      post "/api/v1/savings_goals/#{other_goal.id}/deposit", params: { amount: 1000 }, headers: headers
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it '未認証では積み立てられない' do
+      post path, params: { amount: 1000 }
       expect(response).to have_http_status(:unauthorized)
     end
   end

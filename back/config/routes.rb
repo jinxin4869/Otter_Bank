@@ -24,7 +24,11 @@ Rails.application.routes.draw do
           get :monthly_summary # 月ごとの収入・支出（ダッシュボードの月次推移・カワウソの気分）
         end
       end
-      resources :savings_goals, only: %i[index create update destroy] # 貯金目標関連
+      resources :savings_goals, only: %i[index create update destroy] do # 貯金目標関連
+        member do
+          post :deposit # 積み立て（今の金額にサーバー側で足す）
+        end
+      end
       resources :achievements, only: %i[index show] # 実績関連（進捗はサーバー側の判定でのみ変わる）
       resources :budgets, only: %i[index create update] do # 予算関連（削除不可・update で上書き運用）
         collection do

@@ -110,14 +110,15 @@ module Api
           service.update_special_achievements(:investment_debut)
         end
 
-        # expense 取引のとき予算実績をチェックする
-        update_budget_achievements(service) if transaction.expense?
+        # 先月までの予算の結果も、過去の日付の取引で変わる
+        service.update_finished_budget_achievements
       rescue StandardError => e
         Rails.logger.error "実績更新エラー: #{e.message}"
       end
 
       # 取引の削除後に、貯金額と連続日数に基づく実績を再計算する
       def update_achievements_after_destroy
+        # 予算の実績は、画面が削除後に呼ぶ GET /budgets/current で判定する（削除の応答は本文が無く、解除を知らせられない）
         update_savings_and_streak(AchievementService.new(current_api_v1_user))
       rescue StandardError => e
         Rails.logger.error "実績更新エラー（削除後）: #{e.message}"
@@ -127,40 +128,6 @@ module Api
       def update_savings_and_streak(service)
         service.update_savings_achievements
         service.update_streak_achievements(current_api_v1_user.current_streak)
-      end
-
-      # 予算実績（budget_keeper_month / budget_master_3months）をチェックして更新する
-      def update_budget_achievements(service)
-        budget_status = build_budget_status(service)
-        return unless budget_status
-
-        service.update_expense_achievements(budget_status)
-      end
-
-      def build_budget_status(service)
-        today = Date.current
-        budget = current_api_v1_user.budgets.find_by(year: today.year, month: today.month)
-        return nil unless budget
-
-        within = service.within_current_month_budget?(budget.amount)
-        budgets_by_month = current_api_v1_user.budgets.to_h do |b|
-          [[b.year, b.month], b.amount]
-        end
-        consecutive = service.calculate_consecutive_budget_months(budgets_by_month)
-
-        { budget_set: true, within_budget: within, consecutive_months: consecutive }
-      end
-
-      # 実績更新前後を比較し、新たに解除された実績を返す
-      def with_achievement_tracking
-        previously_unlocked_ids = current_api_v1_user.achievements.where(unlocked: true).pluck(:id)
-        yield
-        current_api_v1_user.achievements
-                           .where(unlocked: true)
-                           .where.not(id: previously_unlocked_ids)
-                           .map { |a| newly_unlocked_achievement_json(a) }
-      rescue StandardError
-        []
       end
     end
   end

@@ -46,6 +46,42 @@ RSpec.describe 'Api::V1::Budgets', type: :request do
         expect(response).to have_http_status(:ok)
         json = response.parsed_body
         expect(json['budget']).to be_nil
+        expect(json['previous_amount']).to be_nil
+        expect(json['newly_unlocked_achievements']).to eq([])
+      end
+
+      it 'いちばん新しい過去の予算額を previous_amount で返す（年をまたいでもよい）' do
+        travel_to Time.zone.local(2027, 1, 5, 12) do
+          create(:budget, user: user, year: 2026, month: 3, amount: 30_000)
+          create(:budget, user: user, year: 2026, month: 12, amount: 80_000)
+          create(:budget, user: user, year: 2027, month: 2, amount: 99_999) # 先の月は使わない
+          create(:budget, user: create(:user), year: 2026, month: 12, amount: 11_111)
+          get '/api/v1/budgets/current',
+              headers: { 'Authorization' => "Bearer #{JsonWebToken.encode(user_id: user.id)}" }
+          expect(response.parsed_body['previous_amount'].to_f).to eq(80_000.0)
+        end
+      end
+
+      it '先月の超えた分の支出を削除したあと、次に開いたときに解除を知らせる' do
+        last_month = Date.current.prev_month
+        create(:budget, user: user, year: last_month.year, month: last_month.month, amount: 5000)
+        create(:transaction, user: user, transaction_type: :expense, amount: 100, date: last_month)
+        extra = create(:transaction, user: user, transaction_type: :expense, amount: 5000, date: last_month)
+
+        delete "/api/v1/transactions/#{extra.id}", headers: headers
+        get '/api/v1/budgets/current', headers: headers
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['節約家'])
+      end
+
+      it '先月が予算内だったら節約家を解除して 1 回だけ知らせる' do
+        last_month = Date.current.prev_month
+        create(:budget, user: user, year: last_month.year, month: last_month.month, amount: 5000)
+        create(:transaction, user: user, transaction_type: :expense, amount: 100, date: last_month)
+
+        get '/api/v1/budgets/current', headers: headers
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['節約家'])
+        get '/api/v1/budgets/current', headers: headers
+        expect(response.parsed_body['newly_unlocked_achievements']).to eq([])
       end
     end
 
@@ -73,6 +109,8 @@ RSpec.describe 'Api::V1::Budgets', type: :request do
     it '有効なパラメータで予算を作成できる' do
       post '/api/v1/budgets', params: valid_params, headers: headers
       expect(response).to have_http_status(:created)
+      expect(response.parsed_body['budget']['amount'].to_f).to eq(50_000.0)
+      expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['予算の第一歩'])
     end
 
     it '予算作成後に budget_first_set 実績が解除される' do
