@@ -24,6 +24,8 @@ export function useTransactions(token: string | null, isAuthenticated: boolean, 
   const [summary, setSummary] = useState<PeriodSummary | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [monthlySummary, setMonthlySummary] = useState<MonthlySummary[]>([])
+  // 登録・更新・削除のあと、月ごとの集計を取り直せるまで true（monthlySummary に直前の変更が入っていない）
+  const [isMonthlySummaryStale, setIsMonthlySummaryStale] = useState(false)
   const cacheRef = useRef(new Map<string, CachedPeriod>())
   // 期間の切り替えや変更の前に出した取得の応答で、新しい状態を上書きしない
   const requestIdRef = useRef(0)
@@ -92,7 +94,10 @@ export function useTransactions(token: string | null, isAuthenticated: boolean, 
     const requestId = ++summaryRequestIdRef.current
     try {
       const data = await api.transactions.monthlySummary(token, MONTHLY_SUMMARY_MONTHS)
-      if (data && requestId === summaryRequestIdRef.current) setMonthlySummary(data.map(mapApiMonthlySummary))
+      if (data && requestId === summaryRequestIdRef.current) {
+        setMonthlySummary(data.map(mapApiMonthlySummary))
+        setIsMonthlySummaryStale(false)
+      }
     } catch (err) {
       // 月次推移と気分が出ないだけなので、トーストは出さない
       console.error("月ごとの収支の取得エラー:", err)
@@ -114,6 +119,7 @@ export function useTransactions(token: string | null, isAuthenticated: boolean, 
     setSummary(null)
     silentReloadRef.current = true
     setReloadTick((n) => n + 1)
+    setIsMonthlySummaryStale(true)
     void fetchMonthlySummary()
   }, [fetchMonthlySummary])
 
@@ -177,5 +183,15 @@ export function useTransactions(token: string | null, isAuthenticated: boolean, 
     [token, afterMutation]
   )
 
-  return { transactions, hasMore, summary, isLoading, monthlySummary, addTransaction, updateTransaction, deleteTransaction }
+  return {
+    transactions,
+    hasMore,
+    summary,
+    isLoading,
+    monthlySummary,
+    isMonthlySummaryStale,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+  }
 }
