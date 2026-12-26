@@ -3,7 +3,7 @@
 > 見た目と振る舞いのルール。新しい画面・コンポーネントを作るときはここに従う。
 > トークンの実体は `front/src/app/globals.css`（`:root` / `.dark` / `@theme inline`）。この文書と食い違ったら CSS を正とし、文書を直す。
 
-最終更新: 2026-09-26
+最終更新: 2026-12-26
 
 ---
 
@@ -220,6 +220,7 @@ UI トークンとは別に管理し、イラスト制作時のみ使う。コ�
 |---|---|---|
 | `OtterAnimation` | `components/otter-animation.tsx` | 気分に応じたカワウソ表示 |
 | `AchievementUnlockModal` | `components/achievement-unlock-modal.tsx` | 実績解除の演出 |
+| `RecordSheet` | `app/dashboard/_components/record-sheet.tsx` | `lg` 未満の「記録する」ボタンと、下から出る入力欄。`lg` 以上では「新規取引」カードを使う |
 | `ExpensePieChart` / `MonthlyTrend` | `components/` | recharts。ページ側で `next/dynamic({ ssr: false })` |
 | `Tutorial` | `components/tutorial.tsx` | 初回ガイド |
 | `AchievementImage` / `BadgeEffect` | `app/collection/_components/` | 実績バッジの表示と gold・platinum のエフェクト（§5.4） |
@@ -328,6 +329,7 @@ front/public/
 | 空状態 | カワウソ画像 + 一言 + 次の行動ボタン（例:「まだ記録がありません」→「最初の取引を記録する」） |
 | エラー | `toast.error(タイトル, { description })`。ページ全体は `error.tsx` |
 | 成功 | `toast.success(...)`。実績解除は専用モーダル |
+| 取引の記録 | カワウソの顔 + 「食費 1,280円、記録したよ」+ 今月の合計を 3.5 秒（`lib/record-message.ts`）。金額が大きくても責めない。実績を解除したときは出さない |
 
 ## 9. アクセシビリティ
 

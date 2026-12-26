@@ -161,6 +161,17 @@
     color: hsl(var(--foreground));
   }
 
+  /* ダッシュボードの「記録する」ボタン（lg 未満で画面の下に出る）にトーストを重ねない */
+  @media (width < 64rem) {
+    body:has([data-record-bar]) {
+      --toast-bottom: 5.5rem;
+    }
+    /* キーボードで移動したとき、フォーカスした要素がボタンの下に隠れないようにする */
+    html:has([data-record-bar]) {
+      scroll-padding-bottom: 5.5rem;
+    }
+  }
+
   header {
     background-color: hsl(var(--header-bg));
     color: hsl(var(--header-fg));
