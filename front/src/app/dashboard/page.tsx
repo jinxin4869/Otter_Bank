@@ -164,6 +164,15 @@ export default function DashboardPage() {
     [editingTransaction, updateTransaction, celebrateUnlocked, currentView, currentDate]
   )
 
+  // 削除で貯金額（収入 − 支出）が変わり、実績の進捗や解除も変わるので、実績を取り直す
+  const handleDelete = useCallback(
+    async (id: string) => {
+      await deleteTransaction(id)
+      void refetchAchievements({ silent: true })
+    },
+    [deleteTransaction, refetchAchievements]
+  )
+
   const filteredTransactions = useMemo(
     () => filterByPeriod(transactions, currentView, currentDate),
     [transactions, currentView, currentDate]
@@ -303,7 +312,7 @@ export default function DashboardPage() {
               transactions={filteredTransactions}
               isLoading={isDataLoading}
               onEdit={setEditingTransaction}
-              onDelete={deleteTransaction}
+              onDelete={handleDelete}
             />
           </CardContent>
         </Card>

@@ -156,7 +156,31 @@ RSpec.describe 'Api::V1::Transactions', type: :request do
         expect(milestone.reload.unlocked).to be true
       end
 
-      it '支出取引を作成しても貯金実績は更新されない' do
+      it '支出を作成すると貯金の実績の進捗が下がる' do
+        create(:transaction, user: user, amount: 4000, transaction_type: :income)
+        AchievementService.new(user).update_savings_achievements
+
+        post '/api/v1/transactions',
+             params: { transaction: { amount: 1000, transaction_type: 'expense', category: 'food',
+                                      date: Date.current } },
+             headers: headers
+
+        milestone = user.achievements.find_by(original_achievement_id: 'savings_milestone_5000')
+        expect(milestone.reload.progress).to eq(3000)
+      end
+
+      it '支出だけでも 3 日続けて記録すると連続記録の実績が解除され、レスポンスで知らせる' do
+        [2, 1].each { |n| create(:transaction, user: user, transaction_type: :expense, date: Date.current - n.days) }
+
+        post '/api/v1/transactions',
+             params: { transaction: { amount: 500, transaction_type: 'expense', category: 'food',
+                                      date: Date.current } },
+             headers: headers
+
+        expect(response.parsed_body['newly_unlocked_achievements'].pluck('title')).to eq(['継続は力なり'])
+      end
+
+      it '支出だけを作成しても初めての貯金は解除されない' do
         post '/api/v1/transactions',
              params: { transaction: { amount: 1000, transaction_type: 'expense', description: '食費', category: '食費',
                                       date: Date.current } },
@@ -305,7 +329,20 @@ RSpec.describe 'Api::V1::Transactions', type: :request do
                                                   headers: headers
 
       expect(response).to have_http_status(:ok)
-      expect(milestone.reload.progress).to eq(3000) # 既存の収入 1000 + 収入に変えた 2000
+      expect(milestone.reload.progress).to eq(3000) # 既存の収入 1000 + 収入に変えた 2000（支出は残らない）
+    end
+
+    it '支出の金額と日付を変えると、貯金と連続記録の進捗が変わる' do
+      expense = create(:transaction, user: user, amount: 200, transaction_type: :expense, date: Date.current - 1.day)
+      milestone = user.achievements.find_by(original_achievement_id: 'savings_milestone_5000')
+      streak = user.achievements.find_by(original_achievement_id: 'streak_3_days')
+
+      patch "/api/v1/transactions/#{expense.id}", params: { transaction: { amount: 700 } }, headers: headers
+      expect([milestone.reload.progress, streak.reload.progress]).to eq([300, 2])
+
+      patch "/api/v1/transactions/#{expense.id}",
+            params: { transaction: { date: (Date.current - 5.days).to_s } }, headers: headers
+      expect(streak.reload.progress).to eq(1)
     end
 
     it '収入の日付を過去に移すと連続記録の進捗が下がる' do
@@ -377,6 +414,23 @@ RSpec.describe 'Api::V1::Transactions', type: :request do
       expect(response).to have_http_status(:no_content)
     end
 
+    it '支出を削除すると貯金の実績の進捗が上がる' do
+      create(:transaction, user: user, amount: 3000, transaction_type: :income)
+      AchievementService.new(user).update_savings_achievements
+      milestone = user.achievements.find_by(original_achievement_id: 'savings_milestone_5000')
+      expect(milestone.progress).to eq(2000)
+
+      delete "/api/v1/transactions/#{transaction.id}", headers: headers
+
+      expect(milestone.reload.progress).to eq(3000)
+    end
+
+    it '支出の削除で貯金額が目標に届いたら、実績を解除する' do
+      create(:transaction, user: user, amount: 1500, transaction_type: :income)
+      delete "/api/v1/transactions/#{transaction.id}", headers: headers
+      expect(user.achievements.find_by(original_achievement_id: 'savings_milestone_1000').unlocked).to be true
+    end
+
     context '収入取引の削除' do
       let!(:income_today) do
         create(:transaction, user: user, amount: 3000, transaction_type: :income, category: '給与', date: Date.current)
@@ -388,25 +442,30 @@ RSpec.describe 'Api::V1::Transactions', type: :request do
         create(:transaction, user: user, amount: 1000, transaction_type: :income, category: '給与',
                              date: Date.current - 1.day)
         AchievementService.new(user).update_streak_achievements(user.current_streak)
-        AchievementService.new(user).update_milestone_achievements
+        AchievementService.new(user).update_savings_achievements
       end
 
-      it '今日の収入を削除すると連続記録の実績の進捗が下がる' do
+      it 'その日の記録がすべて無くなると連続記録の実績の進捗が下がる' do
         expect(streak_achievement.reload.progress).to eq(2)
 
         delete "/api/v1/transactions/#{income_today.id}", headers: headers
 
         expect(response).to have_http_status(:no_content)
-        # 昨日の記録は残っているので、連続日数は 1 日
+        # 今日の支出が残っているので、連続日数は変わらない
+        expect(streak_achievement.reload.progress).to eq(2)
+
+        delete "/api/v1/transactions/#{transaction.id}", headers: headers
+
+        # 今日の記録が無くなり、昨日の 1 日だけになる
         expect(streak_achievement.reload.progress).to eq(1)
       end
 
       it '収入を削除するとマイルストーンの進捗が下がる' do
-        expect(milestone.reload.progress).to eq(4000)
+        expect(milestone.reload.progress).to eq(3000) # 収入 4000 − 支出 1000
 
         delete "/api/v1/transactions/#{income_today.id}", headers: headers
 
-        expect(milestone.reload.progress).to eq(1000)
+        expect(milestone.reload.progress).to eq(0) # 収入 1000 − 支出 1000
       end
     end
   end

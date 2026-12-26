@@ -12,7 +12,7 @@ class AchievementService
       {
         original_achievement_id: 'first_savings',
         title: '初めての貯金',
-        description: '最初の貯金を記録しました',
+        description: '収入が支出を上回り、最初の貯金ができました',
         category: :savings, # シンボルを使用
         tier: :bronze, # シンボルを使用
         progress_target: 1,
@@ -24,7 +24,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_1000',
         title: '生活の足しに',
-        description: '1,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が1,000円に達しました',
         category: :savings,
         tier: :bronze,
         progress_target: 1000,
@@ -36,7 +36,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_5000',
         title: '月末までの一安心',
-        description: '5,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が5,000円に達しました',
         category: :savings,
         tier: :silver,
         progress_target: 5000,
@@ -48,7 +48,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_10000',
         title: '小さな贅沢',
-        description: '10,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が10,000円に達しました',
         category: :savings,
         tier: :silver,
         progress_target: 10_000,
@@ -60,7 +60,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_30000',
         title: '大きな一歩',
-        description: '30,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が30,000円に達しました',
         category: :savings,
         tier: :gold,
         progress_target: 30_000,
@@ -72,7 +72,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_50000',
         title: '半歩先の安心',
-        description: '50,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が50,000円に達しました',
         category: :savings,
         tier: :gold,
         progress_target: 50_000,
@@ -84,7 +84,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_100000',
         title: '10万円の壁を突破',
-        description: '100,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が100,000円に達しました',
         category: :savings,
         tier: :gold,
         progress_target: 100_000,
@@ -96,7 +96,7 @@ class AchievementService
       {
         original_achievement_id: 'savings_milestone_300000',
         title: '貯金の達人',
-        description: '300,000円の貯金を達成しました',
+        description: '貯金（収入 − 支出）が300,000円に達しました',
         category: :savings,
         tier: :platinum,
         progress_target: 300_000,
@@ -110,7 +110,7 @@ class AchievementService
       {
         original_achievement_id: 'streak_3_days',
         title: '継続は力なり',
-        description: '3日連続で貯金を記録しました',
+        description: '3日連続で家計簿をつけました',
         category: :streak,
         tier: :bronze,
         progress_target: 3,
@@ -122,7 +122,7 @@ class AchievementService
       {
         original_achievement_id: 'streak_7_days',
         title: '一週間の習慣',
-        description: '7日連続で貯金を記録しました',
+        description: '7日連続で家計簿をつけました',
         category: :streak,
         tier: :silver,
         progress_target: 7,
@@ -134,7 +134,7 @@ class AchievementService
       {
         original_achievement_id: 'streak_30_days',
         title: '貯金習慣マスター',
-        description: '30日連続で貯金を記録しました',
+        description: '30日連続で家計簿をつけました',
         category: :streak,
         tier: :gold,
         progress_target: 30,
@@ -264,36 +264,16 @@ class AchievementService
     end
   end
 
-  # 貯金額で解除する実績（マイルストーン）
-  SAVINGS_MILESTONE_IDS = %w[
-    savings_milestone_1000
-    savings_milestone_5000
-    savings_milestone_10000
-    savings_milestone_30000
-    savings_milestone_50000
-    savings_milestone_100000
-    savings_milestone_300000
-  ].freeze
-
-  # 貯金関連の実績を更新（収入の登録・更新時）
-  def update_savings_achievements(amount)
-    if amount.positive?
-      @user.achievements.find_by(original_achievement_id: 'first_savings', unlocked: false)&.update_progress(1)
-    end
-    update_milestone_achievements
+  # 貯金の実績（初めての貯金・金額のマイルストーン）を、現在の貯金額（収入 − 支出）で更新する。
+  # 支出の登録や取引の削除でも貯金額は変わるので、取引が変わるたびに呼ぶ
+  def update_savings_achievements
+    apply_progress(@user.achievements.where(category: :savings, unlocked: false), @user.total_savings)
   end
 
   # 連続記録の実績を、現在の連続日数で更新する。
-  # 閾値に届く前も進捗（2/3 など）を記録し、届いたものは解除する（マイルストーンと同じ扱い）
+  # 閾値に届く前も進捗（2/3 など）を記録し、届いたものは解除する（貯金の実績と同じ扱い）
   def update_streak_achievements(days)
     apply_progress(@user.achievements.where(category: :streak, unlocked: false), days)
-  end
-
-  # マイルストーンの実績を、現在の貯金額で更新する（収入の削除後の再計算にも使う）
-  def update_milestone_achievements(total_savings = nil)
-    total_savings ||= @user.total_savings || 0
-    milestones = @user.achievements.where(unlocked: false, original_achievement_id: SAVINGS_MILESTONE_IDS)
-    apply_progress(milestones, total_savings)
   end
 
   # 支出管理実績を更新
@@ -380,7 +360,7 @@ class AchievementService
   def apply_progress(achievements, value)
     achievements.each do |achievement|
       # 進捗が変わらない実績は保存しない
-      next if achievement.progress == [value, achievement.progress_target].min
+      next if achievement.progress == value.clamp(0, achievement.progress_target)
 
       achievement.update_progress(value)
       Rails.logger.info "実績解除: #{achievement.title} ユーザーID=#{@user.id}" if achievement.unlocked

@@ -87,14 +87,20 @@ RSpec.describe User, type: :model do
   describe '#total_savings' do
     let(:user) { create(:user) }
 
-    it '収入取引の合計を返す' do
+    it '収入の合計から支出の合計を引いた額を返す' do
       create(:transaction, user: user, amount: 3000, transaction_type: :income, description: '給料', category: '給与',
                            date: Date.current)
       create(:transaction, user: user, amount: 2000, transaction_type: :income, description: 'ボーナス', category: '給与',
                            date: Date.current)
       create(:transaction, user: user, amount: 500, transaction_type: :expense, description: '食費', category: '食費',
                            date: Date.current)
-      expect(user.total_savings).to eq(5000)
+      expect(user.total_savings).to eq(4500)
+    end
+
+    it '支出が収入を上回るときはマイナスを返す' do
+      create(:transaction, user: user, amount: 1000, transaction_type: :income)
+      create(:transaction, user: user, amount: 3000, transaction_type: :expense)
+      expect(user.total_savings).to eq(-2000)
     end
 
     it '取引がない場合は0を返す' do
@@ -142,9 +148,12 @@ RSpec.describe User, type: :model do
       expect(user.current_streak).to eq(1)
     end
 
-    it '収入取引のみカウントし、支出取引は無視する' do
+    it '収入・支出を問わず、記録した日を数える（同じ日に複数あっても 1 日）' do
       create(:transaction, user: user, transaction_type: :expense, date: Date.current)
-      expect(user.current_streak).to eq(0)
+      create(:transaction, user: user, transaction_type: :income, date: Date.current)
+      create(:transaction, user: user, transaction_type: :expense, date: Date.current - 1.day)
+      create(:transaction, user: user, transaction_type: :income, date: Date.current - 2.days)
+      expect(user.current_streak).to eq(3)
     end
 
     it '日本時間の早朝（UTC ではまだ前日）でも、その日の記録を今日として数える' do
@@ -177,6 +186,12 @@ RSpec.describe User, type: :model do
     it 'date カラムを参照する' do
       create(:transaction, user: user, transaction_type: :income, date: Date.current - 1.day)
       create(:transaction, user: user, transaction_type: :income, date: Date.current)
+      expect(user.longest_streak).to eq(2)
+    end
+
+    it '支出を記録した日も数える' do
+      create(:transaction, user: user, transaction_type: :income, date: Date.current - 1.day)
+      create(:transaction, user: user, transaction_type: :expense, date: Date.current)
       expect(user.longest_streak).to eq(2)
     end
   end

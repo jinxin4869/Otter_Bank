@@ -5,7 +5,7 @@ class Transaction < ApplicationRecord
 
   # 取引タイプを定義（string列のためキー文字列で格納）
   enum :transaction_type, {
-    income: 'income',    # 収入（貯金）
+    income: 'income',    # 収入
     expense: 'expense'   # 支出
   }
 
