@@ -14,9 +14,6 @@ class User < ApplicationRecord
   has_many :budgets, dependent: :destroy
   has_many :refresh_tokens, dependent: :delete_all # 外部キーがあるため退会時に先に消す
 
-  # 貯金関連のアソシエーション（transactions の中から income タイプを取得）
-  has_many :savings, -> { where(transaction_type: 'income') }, class_name: 'Transaction'
-
   validates :username, presence: true, uniqueness: { case_sensitive: false }, length: { minimum: 3, maximum: 20 }
   validates :email, presence: true, uniqueness: true, format: { with: URI::MailTo::EMAIL_REGEXP }
   validates :password, presence: true, length: { minimum: 8 }, if: :password_required? # パスワード長を8文字に変更 (フロントエンドと合わせる)
@@ -240,13 +237,15 @@ class User < ApplicationRecord
 
   public
 
+  # 貯金額（全期間の収入 − 支出）。使いすぎているとマイナスになる
   def total_savings
-    # ユーザーの総貯金額を計算するロジック
-    savings.sum(:amount) || 0
+    totals = transactions.group(:transaction_type).sum(:amount)
+    totals.fetch('income', 0) - totals.fetch('expense', 0)
   end
 
+  # 収入・支出を問わず、家計簿をつけた日が今日（まだなら昨日）まで何日続いているか
   def current_streak
-    dates = income_transaction_dates
+    dates = transaction_dates
     return 0 if dates.empty?
 
     today = Date.current
@@ -264,7 +263,7 @@ class User < ApplicationRecord
   end
 
   def longest_streak
-    dates = income_transaction_dates
+    dates = transaction_dates
     return 0 if dates.empty?
     return 1 if dates.size == 1
 
@@ -285,19 +284,14 @@ class User < ApplicationRecord
     {
       current_streak: current_streak,
       longest_streak: longest_streak,
-      last_record_date: transactions.where(transaction_type: 'income').maximum(:date)
+      last_record_date: transactions.maximum(:date)
     }
   end
 
   private
 
-  def income_transaction_dates
-    # date 列は date 型なので、そのまま Date として扱える
-    transactions
-      .where(transaction_type: 'income')
-      .pluck(:date)
-      .compact
-      .uniq
-      .sort
+  # 取引を記録した日（重複なし・古い順）。date 列は date 型なので、そのまま Date として扱える
+  def transaction_dates
+    transactions.distinct.pluck(:date).compact.sort
   end
 end

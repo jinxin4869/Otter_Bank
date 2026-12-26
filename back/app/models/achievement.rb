@@ -29,9 +29,9 @@ class Achievement < ApplicationRecord
   validates :progress_target, presence: true, numericality: { greater_than: 0 }
   validates :original_achievement_id, presence: true, uniqueness: { scope: :user_id }
 
-  # 実績の進捗を更新するメソッド
+  # 実績の進捗を更新するメソッド。貯金額（収入 − 支出）はマイナスになりうるので、0 〜 目標値に収める
   def update_progress(value)
-    self.progress = [value, progress_target].min
+    self.progress = value.clamp(0, progress_target)
     self.unlocked = (progress >= progress_target)
     self.unlocked_at = Time.current if unlocked && unlocked_at.nil?
     save!

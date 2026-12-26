@@ -68,11 +68,8 @@ module Api
       end
 
       def update
-        was_income = @transaction.income?
         if @transaction.update(transaction_params)
-          newly_unlocked = with_achievement_tracking do
-            update_achievements_for_transaction(@transaction, was_income: was_income)
-          end
+          newly_unlocked = with_achievement_tracking { update_achievements_for_transaction(@transaction) }
           render json: { transaction: @transaction, newly_unlocked_achievements: newly_unlocked }
         else
           render json: { errors: @transaction.errors.full_messages }, status: :unprocessable_content
@@ -80,9 +77,8 @@ module Api
       end
 
       def destroy
-        was_income = @transaction.income?
         @transaction.destroy
-        update_achievements_after_income_destroy if was_income
+        update_achievements_after_destroy
         head :no_content
       end
 
@@ -104,22 +100,15 @@ module Api
         { month: key, income: sums.fetch([key, 'income'], 0).to_f, expense: sums.fetch([key, 'expense'], 0).to_f }
       end
 
-      # 取引の登録・更新後に実績を更新する。was_income は更新前に収入だったか（登録時は false）
-      def update_achievements_for_transaction(transaction, was_income: false)
+      # 取引の登録・更新後に実績を更新する
+      def update_achievements_for_transaction(transaction)
         service = AchievementService.new(current_api_v1_user)
+        update_savings_and_streak(service)
 
-        if transaction.income?
-          service.update_savings_achievements(transaction.amount) # マイルストーンの更新も含む
-          # 投資カテゴリの取引で investment_debut 実績を解除する
-          service.update_special_achievements(:investment_debut) if transaction.category == 'investment'
-        elsif was_income
-          # 収入から支出に変えると貯金額が減るので、マイルストーンの進捗を下げる
-          service.update_milestone_achievements
+        # 投資カテゴリの収入で investment_debut 実績を解除する
+        if transaction.income? && transaction.category == 'investment'
+          service.update_special_achievements(:investment_debut)
         end
-
-        # income/expense どちらの取引でもストリークを再計算する
-        # （expense を先に登録した日に income が後から来たとき最新状態を反映させるため）
-        service.update_streak_achievements(current_api_v1_user.current_streak)
 
         # expense 取引のとき予算実績をチェックする
         update_budget_achievements(service) if transaction.expense?
@@ -127,13 +116,17 @@ module Api
         Rails.logger.error "実績更新エラー: #{e.message}"
       end
 
-      # 収入取引の削除後に、貯金額と連続日数に基づく実績を再計算する
-      def update_achievements_after_income_destroy
-        service = AchievementService.new(current_api_v1_user)
-        service.update_milestone_achievements
-        service.update_streak_achievements(current_api_v1_user.current_streak)
+      # 取引の削除後に、貯金額と連続日数に基づく実績を再計算する
+      def update_achievements_after_destroy
+        update_savings_and_streak(AchievementService.new(current_api_v1_user))
       rescue StandardError => e
         Rails.logger.error "実績更新エラー（削除後）: #{e.message}"
+      end
+
+      # 貯金額も連続日数も収入・支出の両方で変わるので、種別に関係なく再計算する
+      def update_savings_and_streak(service)
+        service.update_savings_achievements
+        service.update_streak_achievements(current_api_v1_user.current_streak)
       end
 
       # 予算実績（budget_keeper_month / budget_master_3months）をチェックして更新する
