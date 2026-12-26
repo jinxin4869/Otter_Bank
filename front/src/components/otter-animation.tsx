@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Image from "next/image"
 import { cn } from "@/lib/utils"
 import type { OtterGrowthStage } from "@/types/achievement"
@@ -23,6 +23,8 @@ type OtterAnimationProps = {
   customMessage?: string
   // 解除実績数に応じた成長ステージ。未取得（読み込み中）は undefined とし、none と区別する
   growthStage?: OtterGrowthStage
+  // 渡すと、カワウソの右に並べる（ダッシュボードの「今月あと○円」）
+  children?: ReactNode
 }
 
 // 各 mood のセリフ候補。表示時にランダムで1つ選ぶことで単調さを避ける
@@ -59,7 +61,7 @@ const MOOD_MESSAGES: Record<OtterMood, string[]> = {
   ],
 }
 
-export default function OtterAnimation({ mood, customMessage, growthStage }: OtterAnimationProps) {
+export default function OtterAnimation({ mood, customMessage, growthStage, children }: OtterAnimationProps) {
   const [message, setMessage] = useState("")
   const [isAnimating, setIsAnimating] = useState(false)
 
@@ -86,36 +88,40 @@ export default function OtterAnimation({ mood, customMessage, growthStage }: Ott
 
   return (
     <div className="flex flex-col items-center w-full" data-growth-stage={growthStage}>
-      <div
-        className={cn(
-          "relative h-32 w-32 mb-2 transition-all duration-500",
-          equipment && ["rounded-full ring-4 ring-offset-2 ring-offset-background", equipment.ring],
-          isAnimating && (mood === "happy" || mood === "sad") && "animate-pulse",
-          isAnimating && mood === "excited" && "animate-bounce",
-          // sleeping はアニメーションなし（静止させて就寝感を演出する）
-        )}
-      >
-        <Image
-          src={`/otter/mood/${mood}.png`}
-          alt={MOOD_ALT[mood]}
-          fill
-          className={cn("object-contain transition-all duration-300", isAnimating && "scale-110")}
-        />
-        {equipment && growthStage && growthStage !== "none" && (
-          <span
-            role="img"
-            aria-label={`成長ステージ: ${equipmentLabel}`}
-            title={equipmentLabel ?? undefined}
-            className={cn(
-              "absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full border-2 shadow-sm",
-              equipment.bg,
-              equipment.text,
-              equipment.border,
-            )}
-          >
-            <TierIcon tier={growthStage} className="h-4 w-4" />
-          </span>
-        )}
+      <div className={cn("mb-2", children && "mb-4 flex w-full items-center gap-4 sm:gap-8")}>
+        <div
+          className={cn(
+            "relative h-32 w-32 shrink-0 transition-all duration-500",
+            children && "h-24 w-24 sm:h-32 sm:w-32",
+            equipment && ["rounded-full ring-4 ring-offset-2 ring-offset-background", equipment.ring],
+            isAnimating && (mood === "happy" || mood === "sad") && "animate-pulse",
+            isAnimating && mood === "excited" && "animate-bounce",
+            // sleeping はアニメーションなし（静止させて就寝感を演出する）
+          )}
+        >
+          <Image
+            src={`/otter/mood/${mood}.png`}
+            alt={MOOD_ALT[mood]}
+            fill
+            className={cn("object-contain transition-all duration-300", isAnimating && "scale-110")}
+          />
+          {equipment && growthStage && growthStage !== "none" && (
+            <span
+              role="img"
+              aria-label={`成長ステージ: ${equipmentLabel}`}
+              title={equipmentLabel ?? undefined}
+              className={cn(
+                "absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full border-2 shadow-sm",
+                equipment.bg,
+                equipment.text,
+                equipment.border,
+              )}
+            >
+              <TierIcon tier={growthStage} className="h-4 w-4" />
+            </span>
+          )}
+        </div>
+        {children && <div className="min-w-0 flex-1">{children}</div>}
       </div>
       <div
         className={cn(

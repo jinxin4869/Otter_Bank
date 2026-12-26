@@ -111,7 +111,7 @@ Rack::Attack（レート制限）→ Rack::Cors → ApplicationController#author
 | 領域 | エンドポイント |
 |---|---|
 | 認証 | `POST /users` `GET/PATCH/DELETE /user` `POST/DELETE /sessions` `GET /auth/verify` `POST /auth/refresh` `GET /auth/google(/callback)` `POST /auth/reset-password(/confirm)` |
-| 家計 | `/transactions`（一覧は `start_date` `end_date` で期間を指定し、上限 500 件・超えたら `has_more`。+ `GET /transactions/monthly_summary?months=6`）`/savings_goals` `/budgets`（+ `GET /budgets/current`）`/achievements` |
+| 家計 | `/transactions`（一覧は `start_date` `end_date` で期間を指定し、上限 500 件・超えたら `has_more`。+ `GET /transactions/monthly_summary?months=6`）`/savings_goals`（+ `POST /savings_goals/:id/deposit`。積み立てはサーバー側で足す）`/budgets`（+ `GET /budgets/current`。今月の予算・支出と、前の予算額を返す）`/achievements` |
 | 掲示板 | `/posts`（+ `increment_views` `like` `unlike`）`/posts/:id/comments`（+ `like` `unlike`）`/posts/:id/bookmark`。`GET /posts` は `page` `per` `q` `search_categories[]` `category` `categories[]` `sort`（latest / popular / comments）・`bookmarked`（自分のブックマークのみ。要ログイン）を受け、全投稿を対象に検索・並び替えてからページングする |
 | その他 | `POST /contacts` `GET /health` |
 
@@ -144,7 +144,7 @@ contacts                       (ユーザーと非連携)
 
 1. ユーザー作成時に 20 件の実績レコードを作成（`original_achievement_id` で種類を識別）
 2. 取引作成・投稿作成・いいね獲得などのコントローラーから `AchievementService.new(user).<イベント>` を呼ぶ
-3. 進捗更新で `progress >= progress_target` になったら解除し、レスポンスの `newly_unlocked_achievements` で返す
+3. 進捗更新で `progress >= progress_target` になったら解除し、レスポンスの `newly_unlocked_achievements` で返す（取引・予算・貯金目標の登録と更新、積み立て、`GET /budgets/current`）。予算内に収めた実績は月が終わってから決まり、定期実行の仕組みは無いので、`GET /budgets/current`（ダッシュボードを開いたとき）でも判定する
 4. フロントは解除モーダルを表示
 
 実績の定義は現状サービス内のハードコード。ID を追加したら同ファイル内の全 `case` 分岐に反映すること。
